@@ -51,61 +51,135 @@ public class Solution {
         }
     }
 
-    private static final class PressureValue {
-        long index;
-        double value;
+    private static final class DropAggregate {
+        boolean empty;
+        double maxValue;
+        double minValue;
+        double bestDrop;
 
-        PressureValue(long index, double value) {
-            this.index = index;
+        private DropAggregate(boolean empty, double maxValue, double minValue, double bestDrop) {
+            this.empty = empty;
+            this.maxValue = maxValue;
+            this.minValue = minValue;
+            this.bestDrop = bestDrop;
+        }
+
+        static DropAggregate empty() {
+            return new DropAggregate(true, 0.0, 0.0, 0.0);
+        }
+
+        static DropAggregate singleton(double value) {
+            return new DropAggregate(false, value, value, 0.0);
+        }
+
+        static DropAggregate combine(DropAggregate left, DropAggregate right) {
+            if (left.empty) {
+                return right;
+            }
+            if (right.empty) {
+                return left;
+            }
+
+            double crossDrop = left.maxValue - right.minValue;
+            if (crossDrop < 0.0) {
+                crossDrop = 0.0;
+            }
+
+            double best = left.bestDrop;
+            if (right.bestDrop > best) {
+                best = right.bestDrop;
+            }
+            if (crossDrop > best) {
+                best = crossDrop;
+            }
+
+            double max = left.maxValue;
+            if (right.maxValue > max) {
+                max = right.maxValue;
+            }
+
+            double min = left.minValue;
+            if (right.minValue < min) {
+                min = right.minValue;
+            }
+
+            return new DropAggregate(false, max, min, best);
+        }
+    }
+
+    private static final class StackNode {
+        double value;
+        DropAggregate aggregate;
+
+        StackNode(double value, DropAggregate aggregate) {
             this.value = value;
+            this.aggregate = aggregate;
         }
     }
 
     private static final class PressureDropTracker {
         final int window;
-        long index;
-        final ArrayDeque<PressureValue> minDeque;
-        final ArrayDeque<PressureValue> maxDeque;
+        int size;
+        final ArrayDeque<StackNode> inStack;
+        final ArrayDeque<StackNode> outStack;
         boolean hasBest;
         double bestDrop;
 
         PressureDropTracker(int window) {
             this.window = window;
-            this.index = 0L;
-            this.minDeque = new ArrayDeque<>();
-            this.maxDeque = new ArrayDeque<>();
+            this.size = 0;
+            this.inStack = new ArrayDeque<>();
+            this.outStack = new ArrayDeque<>();
             this.hasBest = false;
             this.bestDrop = 0.0;
         }
 
         void add(double pressure) {
-            while (!minDeque.isEmpty() && minDeque.peekLast().value >= pressure) {
-                minDeque.removeLast();
-            }
-            minDeque.addLast(new PressureValue(index, pressure));
+            pushBack(pressure);
 
-            while (!maxDeque.isEmpty() && maxDeque.peekLast().value <= pressure) {
-                maxDeque.removeLast();
-            }
-            maxDeque.addLast(new PressureValue(index, pressure));
-
-            long windowStart = index - window + 1L;
-            while (!minDeque.isEmpty() && minDeque.peekFirst().index < windowStart) {
-                minDeque.removeFirst();
-            }
-            while (!maxDeque.isEmpty() && maxDeque.peekFirst().index < windowStart) {
-                maxDeque.removeFirst();
+            if (size > window) {
+                popFront();
             }
 
-            if (index + 1L >= window) {
-                double currentDrop = maxDeque.peekFirst().value - minDeque.peekFirst().value;
-                if (!hasBest || currentDrop > bestDrop) {
-                    bestDrop = currentDrop;
-                    hasBest = true;
+            if (size >= window) {
+                DropAggregate current = currentWindowAggregate();
+                if (!current.empty) {
+                    double currentDrop = current.bestDrop;
+                    if (!hasBest || currentDrop > bestDrop) {
+                        bestDrop = currentDrop;
+                        hasBest = true;
+                    }
+                }
+            }
+        }
+
+        private void pushBack(double value) {
+            DropAggregate tail = inStack.isEmpty() ? DropAggregate.empty() : inStack.peekLast().aggregate;
+            DropAggregate combined = DropAggregate.combine(tail, DropAggregate.singleton(value));
+            inStack.addLast(new StackNode(value, combined));
+            size++;
+        }
+
+        private void popFront() {
+            if (outStack.isEmpty()) {
+                while (!inStack.isEmpty()) {
+                    StackNode fromIn = inStack.removeLast();
+                    DropAggregate head = outStack.isEmpty() ? DropAggregate.empty() : outStack.peekLast().aggregate;
+                    DropAggregate combined = DropAggregate.combine(DropAggregate.singleton(fromIn.value), head);
+                    outStack.addLast(new StackNode(fromIn.value, combined));
                 }
             }
 
-            index++;
+            if (!outStack.isEmpty()) {
+                outStack.removeLast();
+                size--;
+            }
+        }
+
+        private DropAggregate currentWindowAggregate() {
+            DropAggregate outPart = outStack.isEmpty() ? DropAggregate.empty() : outStack.peekLast().aggregate;
+            DropAggregate inPart = inStack.isEmpty() ? DropAggregate.empty() : inStack.peekLast().aggregate;
+            return DropAggregate.combine(outPart, inPart);
         }
     }
 
